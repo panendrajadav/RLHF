@@ -204,13 +204,13 @@ class TestM6ReplayBuffer(unittest.TestCase):
             self.assertTrue(val_bin.exists())
 
             # Load via MemoryMappedTokenDataset
-            ds = MemoryMappedTokenDataset(train_bin)
-            self.assertGreater(len(ds), 500)
+            with MemoryMappedTokenDataset(train_bin) as ds:
+                self.assertGreater(len(ds), 500)
 
-            # Sample batch of tokens
-            x, y = ds.get_batch(batch_size=4, block_size=16)
-            self.assertEqual(x.shape, (4, 16))
-            self.assertEqual(y.shape, (4, 16))
+                # Sample batch of tokens
+                x, y = ds.get_batch(batch_size=4, block_size=16)
+                self.assertEqual(x.shape, (4, 16))
+                self.assertEqual(y.shape, (4, 16))
 
     def test_document_level_partition_zero_leakage(self):
         """Verify train and validation exported binaries partition documents without overlap."""
@@ -231,21 +231,20 @@ class TestM6ReplayBuffer(unittest.TestCase):
                 target_tokens=500,
                 train_val_split=0.80,
             )
-            train_ds = MemoryMappedTokenDataset(train_bin)
-            val_ds = MemoryMappedTokenDataset(val_bin)
+            with MemoryMappedTokenDataset(train_bin) as train_ds, MemoryMappedTokenDataset(val_bin) as val_ds:
 
-            train_text = tokenizer.decode(train_ds.data.tolist())
-            val_text = tokenizer.decode(val_ds.data.tolist())
+                train_text = tokenizer.decode(train_ds.data.tolist())
+                val_text = tokenizer.decode(val_ds.data.tolist())
 
-            # Find all unique markers present in train and in val
-            train_markers = {m for m in [f"AnchorDocUniqueMarker_{i}" for i in range(10)] if m in train_text}
-            val_markers = {m for m in [f"AnchorDocUniqueMarker_{i}" for i in range(10)] if m in val_text}
+                # Find all unique markers present in train and in val
+                train_markers = {m for m in [f"AnchorDocUniqueMarker_{i}" for i in range(10)] if m in train_text}
+                val_markers = {m for m in [f"AnchorDocUniqueMarker_{i}" for i in range(10)] if m in val_text}
 
-            # Guarantee ZERO overlap between train markers and val markers
-            overlap = train_markers.intersection(val_markers)
-            self.assertEqual(len(overlap), 0, f"Found leaked document markers across splits: {overlap}")
-            self.assertGreater(len(train_markers), 0)
-            self.assertGreater(len(val_markers), 0)
+                # Guarantee ZERO overlap between train markers and val markers
+                overlap = train_markers.intersection(val_markers)
+                self.assertEqual(len(overlap), 0, f"Found leaked document markers across splits: {overlap}")
+                self.assertGreater(len(train_markers), 0)
+                self.assertGreater(len(val_markers), 0)
 
 
 if __name__ == "__main__":

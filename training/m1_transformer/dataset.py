@@ -23,6 +23,14 @@ class MemoryMappedTokenDataset:
         self.data = np.memmap(self.bin_path, dtype=self.dtype, mode="r")
         self.length = len(self.data)
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        # Release our mapping before temporary files are removed on Windows.
+        # Independent NumPy views retain their own references until released.
+        self.data = None
+
     def __len__(self) -> int:
         return self.length
 

@@ -365,13 +365,13 @@ class TestM2Curation(unittest.TestCase):
             self.assertTrue(val_bin.exists())
 
             # Load into MemoryMappedTokenDataset for O(1) streaming
-            ds = MemoryMappedTokenDataset(train_bin)
-            self.assertGreater(len(ds), 500)
+            with MemoryMappedTokenDataset(train_bin) as ds:
+                self.assertGreater(len(ds), 500)
 
-            # Sample random batch
-            x, y = ds.get_batch(batch_size=4, block_size=16)
-            self.assertEqual(x.shape, (4, 16))
-            self.assertEqual(y.shape, (4, 16))
+                # Sample random batch
+                x, y = ds.get_batch(batch_size=4, block_size=16)
+                self.assertEqual(x.shape, (4, 16))
+                self.assertEqual(y.shape, (4, 16))
 
     def test_continual_data_orchestrator_e2e_to_training(self):
         """Verify full end-to-end flow from Ingestion (2.1) -> Curation (2.2) -> Clustering (2.3) -> Replay (2.4) -> MiniGPT Training (1.4)."""
@@ -429,23 +429,22 @@ class TestM2Curation(unittest.TestCase):
             self.assertGreaterEqual(metrics["canonical_count"], 1)
 
             # Load exported binaries with MemoryMappedTokenDataset (1.4)
-            train_ds = MemoryMappedTokenDataset(train_bin)
-            val_ds = MemoryMappedTokenDataset(val_bin)
+            with MemoryMappedTokenDataset(train_bin) as train_ds, MemoryMappedTokenDataset(val_bin) as val_ds:
 
-            # Use aligned tokenizer directly from orchestrator export
-            tokenizer = metrics["tokenizer"]
+                # Use aligned tokenizer directly from orchestrator export
+                tokenizer = metrics["tokenizer"]
 
-            # Execute 5 steps of MiniGPT training on the newly ingested & curated replay data
-            model = train(
-                max_steps=5,
-                batch_size=2,
-                block_size=16,
-                eval_interval=5,
-                save_checkpoint=False,
-                custom_data=(train_ds, val_ds, tokenizer),
-            )
-            self.assertIsNotNone(model)
-            self.assertGreater(model.get_num_params(), 0)
+                # Execute 5 steps of MiniGPT training on the newly ingested & curated replay data
+                model = train(
+                    max_steps=5,
+                    batch_size=2,
+                    block_size=16,
+                    eval_interval=5,
+                    save_checkpoint=False,
+                    custom_data=(train_ds, val_ds, tokenizer),
+                )
+                self.assertIsNotNone(model)
+                self.assertGreater(model.get_num_params(), 0)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -55,21 +55,22 @@ class RollbackOrchestrator:
 
     def _load_or_init_state(self) -> DeploymentState:
         """Load persistent deployment state from disk or initialize empty state."""
-        if self.state_file.exists():
-            try:
-                with open(self.state_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                return DeploymentState(
-                    active_model_id=data.get("active_model_id", "baseline_v0"),
-                    active_checkpoint_path=data.get("active_checkpoint_path", ""),
-                    golden_anchor_id=data.get("golden_anchor_id", "baseline_v0"),
-                    golden_anchor_checkpoint_path=data.get("golden_anchor_checkpoint_path", ""),
-                    last_action=data.get("last_action", "LOADED"),
-                    last_timestamp=data.get("last_timestamp", datetime.datetime.now(datetime.timezone.utc).isoformat()),
-                    history=data.get("history", []),
-                )
-            except Exception as e:
-                logger.warning(f"Failed to read {self.state_file} ({e}). Creating new state.")
+        try:
+            stream = self.state_file.open("r", encoding="utf-8")
+        except FileNotFoundError:
+            pass
+        else:
+            with stream:
+                data = json.load(stream)
+            return DeploymentState(
+                active_model_id=data.get("active_model_id", "baseline_v0"),
+                active_checkpoint_path=data.get("active_checkpoint_path", ""),
+                golden_anchor_id=data.get("golden_anchor_id", "baseline_v0"),
+                golden_anchor_checkpoint_path=data.get("golden_anchor_checkpoint_path", ""),
+                last_action=data.get("last_action", "LOADED"),
+                last_timestamp=data.get("last_timestamp", datetime.datetime.now(datetime.timezone.utc).isoformat()),
+                history=data.get("history", []),
+            )
 
         init_state = DeploymentState(
             active_model_id="baseline_v0",
@@ -91,20 +92,21 @@ class RollbackOrchestrator:
     def register_golden_anchor(self, model_id: str, checkpoint_path: str) -> None:
         """Register a verified, regression-free model as the golden anchor checkpoint."""
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        self.state.golden_anchor_id = model_id
-        self.state.golden_anchor_checkpoint_path = str(checkpoint_path)
-        if not self.state.active_checkpoint_path:
-            self.state.active_model_id = model_id
-            self.state.active_checkpoint_path = str(checkpoint_path)
-        self.state.last_action = "REGISTER_ANCHOR"
-        self.state.last_timestamp = now
-        self.state.history.append({
+        pending = replace(self.state, history=self.state.history.copy())
+        pending.golden_anchor_id = model_id
+        pending.golden_anchor_checkpoint_path = str(checkpoint_path)
+        if not pending.active_checkpoint_path:
+            pending.active_model_id = model_id
+            pending.active_checkpoint_path = str(checkpoint_path)
+        pending.last_action = "REGISTER_ANCHOR"
+        pending.last_timestamp = now
+        pending.history.append({
             "action": "REGISTER_ANCHOR",
             "model_id": model_id,
             "checkpoint_path": str(checkpoint_path),
             "timestamp": now,
         })
-        self._save_state(self.state)
+        self._save_state(pending)
         logger.info(f"Registered Golden Anchor: {model_id} -> {checkpoint_path}")
 
     def promote_candidate(
@@ -118,10 +120,11 @@ class RollbackOrchestrator:
         prev_model = self.state.active_model_id
         prev_path = self.state.active_checkpoint_path
 
-        self.state.active_model_id = candidate_id
-        self.state.active_checkpoint_path = str(checkpoint_path)
-        self.state.last_action = "PROMOTED"
-        self.state.last_timestamp = now
+        pending = replace(self.state, history=self.state.history.copy())
+        pending.active_model_id = candidate_id
+        pending.active_checkpoint_path = str(checkpoint_path)
+        pending.last_action = "PROMOTED"
+        pending.last_timestamp = now
 
         audit_entry = {
             "action": "PROMOTED",
@@ -133,8 +136,8 @@ class RollbackOrchestrator:
             "mean_delta": report.overall_bootstrap.mean_delta if report else 0.0,
             "timestamp": now,
         }
-        self.state.history.append(audit_entry)
-        self._save_state(self.state)
+        pending.history.append(audit_entry)
+        self._save_state(pending)
         logger.info(f"🚀 Model Promoted: {prev_model} -> {candidate_id} ({checkpoint_path})")
         return audit_entry
 
@@ -151,10 +154,11 @@ class RollbackOrchestrator:
         anchor_id = self.state.golden_anchor_id
         anchor_path = self.state.golden_anchor_checkpoint_path
 
-        self.state.active_model_id = anchor_id
-        self.state.active_checkpoint_path = anchor_path
-        self.state.last_action = "ROLLED_BACK"
-        self.state.last_timestamp = now
+        pending = replace(self.state, history=self.state.history.copy())
+        pending.active_model_id = anchor_id
+        pending.active_checkpoint_path = anchor_path
+        pending.last_action = "ROLLED_BACK"
+        pending.last_timestamp = now
 
         audit_entry = {
             "action": "ROLLED_BACK",
@@ -166,8 +170,8 @@ class RollbackOrchestrator:
             "gate_decision": report.decision.value if report else "TRIGGER_ROLLBACK",
             "timestamp": now,
         }
-        self.state.history.append(audit_entry)
-        self._save_state(self.state)
+        pending.history.append(audit_entry)
+        self._save_state(pending)
         logger.warning(
             f"⚠️ Emergency Rollback Executed: {failed_model} rolled back to golden anchor {anchor_id}"
         )
@@ -212,8 +216,9 @@ class RollbackOrchestrator:
                     ),
                     "timestamp": now,
                 }
-                self.state.history.append(audit_entry)
-                self._save_state(self.state)
+                pending = replace(self.state, history=self.state.history.copy())
+                pending.history.append(audit_entry)
+                self._save_state(pending)
                 logger.warning(
                     f"Candidate {candidate_model_id} rejected due to regressions. Active deployment remains {self.state.active_model_id}."
                 )
@@ -228,8 +233,9 @@ class RollbackOrchestrator:
                 "summary": report.recommendation_summary,
                 "timestamp": now,
             }
-            self.state.history.append(audit_entry)
-            self._save_state(self.state)
+            pending = replace(self.state, history=self.state.history.copy())
+            pending.history.append(audit_entry)
+            self._save_state(pending)
             logger.info(
                 f"Release Gate Decision: {report.decision.value}. Active deployment remains {self.state.active_model_id}."
             )

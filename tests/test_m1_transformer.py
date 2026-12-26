@@ -157,16 +157,16 @@ class TestMiniGPTTransformer(unittest.TestCase):
 
         try:
             export_tokens_to_binary(sample_tokens, temp_bin)
-            dataset = MemoryMappedTokenDataset(temp_bin)
-            self.assertEqual(len(dataset), 1000)
+            with MemoryMappedTokenDataset(temp_bin) as dataset:
+                self.assertEqual(len(dataset), 1000)
 
-            x, y = get_batch(dataset, batch_size=4, block_size=16, device=self.device)
-            self.assertEqual(x.shape, (4, 16))
-            self.assertEqual(y.shape, (4, 16))
+                x, y = get_batch(dataset, batch_size=4, block_size=16, device=self.device)
+                self.assertEqual(x.shape, (4, 16))
+                self.assertEqual(y.shape, (4, 16))
 
-            # Verify shifted alignment: y_t must equal x_{t+1}
-            for b in range(4):
-                self.assertTrue(torch.equal(x[b, 1:], y[b, :-1]))
+                # Verify shifted alignment: y_t must equal x_{t+1}
+                for b in range(4):
+                    self.assertTrue(torch.equal(x[b, 1:], y[b, :-1]))
         finally:
             if temp_bin.exists():
                 temp_bin.unlink()
